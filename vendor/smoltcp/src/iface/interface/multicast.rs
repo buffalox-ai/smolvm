@@ -156,7 +156,11 @@ impl Interface {
         self.inner.has_multicast_group(addr)
     }
 
-    #[cfg(feature = "proto-ipv6")]
+    #[cfg(all(
+        feature = "proto-ipv6",
+        feature = "multicast",
+        feature = "medium-ethernet"
+    ))]
     pub(super) fn update_solicited_node_groups(&mut self) {
         // Remove old solicited-node multicast addresses
         let removals: Vec<_, IFACE_MAX_MULTICAST_GROUP_COUNT> = self

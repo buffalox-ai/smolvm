@@ -320,6 +320,12 @@ impl InterfaceInner {
     pub(super) fn process_icmpv4<'frame>(
         &mut self,
         _sockets: &mut SocketSet,
+        // `ip_repr` is only read by the ICMP socket dispatch and the automatic
+        // echo reply; silence the unused warning for builds without either.
+        #[cfg_attr(
+            not(any(feature = "socket-icmp", feature = "auto-icmp-echo-reply")),
+            allow(unused_variables)
+        )]
         ip_repr: Ipv4Repr,
         ip_payload: &'frame [u8],
     ) -> Option<Packet<'frame>> {

@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(feature = "proto-ipv6-slaac")]
 use crate::iface::Route;
 
 /// Enum used for the process_hopbyhop function. In some cases, when discarding a packet, an ICMP
@@ -170,6 +171,10 @@ impl InterfaceInner {
     }
 
     /// Get the first link-local IPv6 address of the interface, if present.
+    #[cfg(any(
+        feature = "proto-ipv6-slaac",
+        all(feature = "multicast", feature = "proto-ipv6")
+    ))]
     fn link_local_ipv6_address(&self) -> Option<Ipv6Address> {
         self.ip_addrs.iter().find_map(|addr| match *addr {
             #[cfg(feature = "proto-ipv4")]
@@ -570,6 +575,7 @@ impl InterfaceInner {
         ))
     }
 
+    #[cfg(all(feature = "multicast", feature = "proto-ipv6"))]
     pub(super) fn mldv2_report_packet<'any>(
         &self,
         records: &'any [MldAddressRecordRepr<'any>],

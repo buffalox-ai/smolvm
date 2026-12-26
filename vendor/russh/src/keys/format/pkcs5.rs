@@ -14,6 +14,9 @@ pub fn decode_pkcs5(
     use aes::cipher::{block_padding::Pkcs7, BlockModeDecrypt, KeyIvInit};
 
     if let Some(pass) = password {
+        // `sec` is only consumed by the RSA decoder; with the `rsa` feature
+        // disabled the decrypted blob is discarded.
+        #[cfg_attr(not(feature = "rsa"), allow(unused_variables))]
         let sec = match enc {
             Encryption::Aes128Cbc(ref iv) => {
                 let mut c = md5::Context::new();
