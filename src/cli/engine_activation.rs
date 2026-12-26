@@ -234,7 +234,7 @@ pub(super) fn registered(config: &EngineConfig) -> bool {
 }
 
 fn environment() -> Vec<(String, String)> {
-    [
+    let mut vars: Vec<(String, String)> = [
         "PATH",
         "SMOLVM_LIB_DIR",
         "SMOLVM_AGENT_ROOTFS",
@@ -243,7 +243,12 @@ fn environment() -> Vec<(String, String)> {
     ]
     .into_iter()
     .filter_map(|key| std::env::var(key).ok().map(|value| (key.into(), value)))
-    .collect()
+    .collect();
+    if let Some(dir) = smolvm::embedded::bundle::data_dir() {
+        vars.retain(|(key, _)| key != "SMOLVM_DATA_DIR");
+        vars.push(("SMOLVM_DATA_DIR".into(), dir.display().to_string()));
+    }
+    vars
 }
 
 #[cfg(any(target_os = "linux", test))]

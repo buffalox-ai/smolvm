@@ -40,6 +40,9 @@ pub const CUDA_DOMAIN_ENV: &str = "SMOLVM_CUDA_DOMAIN";
 /// Where the daemons keep their sockets, spawn locks, worker status files and
 /// domain records.
 fn data_root() -> PathBuf {
+    if let Some(root) = crate::embedded::bundle::data_dir() {
+        return root;
+    }
     data_root_in(
         std::env::var_os("SMOLVM_DATA_DIR"),
         &crate::agent::vm_cache_root(),

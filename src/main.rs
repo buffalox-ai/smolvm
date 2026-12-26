@@ -193,10 +193,10 @@ fn stray_stub_note(exe: &std::path::Path) -> Option<String> {
 }
 
 /// `--state-dir` must take effect before anything computes a path, which is
-/// before clap runs, so it is read from argv here and handed to the
-/// `SMOLVM_DATA_DIR` root that child processes inherit. Arguments after `--`
-/// belong to the workload and are never read. A relative path is made
-/// absolute so children started in another directory agree on it.
+/// before clap runs, so it is read from argv here and stored in the in-process
+/// data dir. Arguments after `--` belong to the workload and are never read.
+/// A relative path is made absolute so children started in another directory
+/// agree on it.
 fn state_dir_from_args(
     args: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> Option<std::path::PathBuf> {
@@ -236,12 +236,12 @@ fn run_cli() {
     // Lets pack extraction pick host-side layers when this host's virtiofs
     // server can present their recorded ownership.
     smolvm_pack::extract::set_host_layers_probe(smolvm::agent::host_layers_supported);
-    // Honor an explicit SMOLVM_DATA_DIR for EVERY command (so the CLI and serve
-    // agree on where smolvm state lives) before anything computes a path. The
-    // auto /var/lib/smolvm default is serve-only (applied in its run()). Done
-    // first, single-threaded, so the set_var is safe.
+    // Honor an explicit data dir for every command before anything computes a
+    // path. The auto /var/lib/smolvm default is serve-only (applied in its
+    // run()). The value stays in the process-local slot; child processes get
+    // it on their own command, not by rewriting this process's environment.
     if let Some(dir) = state_dir_from_args(std::env::args_os().skip(1)) {
-        std::env::set_var("SMOLVM_DATA_DIR", dir);
+        smolvm::embedded::bundle::set_data_dir(dir);
     }
     smolvm::process::apply_system_data_root(/* allow_auto */ false);
 

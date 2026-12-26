@@ -13,7 +13,7 @@
 //! watchdog and exits as soon as the CLI that spawned it returns. The machine died within
 //! seconds, and the SDK's bundled libraries and agent rootfs shadowed the CLI's own.
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 /// What an embedder bundles. Every field is optional: a missing one falls back to the
 /// environment variable and then to the engine's own layout.
@@ -28,6 +28,64 @@ pub struct Bundle {
 }
 
 static BUNDLE: OnceLock<Bundle> = OnceLock::new();
+
+/// The directory of the smolvm crate that was compiled into this binary, as
+/// it was on the build machine. Embedders use it to find the sources of this
+/// exact build for guard tests (BuffaloX scans `src/agent/manager.rs` to pin
+/// the boot-child argv it must recognise) and the bundled `lib/` next to the
+/// crate, which works for a `path` dependency and a `git` one alike (cargo
+/// checks the latter out under `~/.cargo/git/checkouts/`).
+pub const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
+
+fn embed_slot(slot: &RwLock<Option<PathBuf>>) -> Option<PathBuf> {
+    slot.read().unwrap_or_else(|err| err.into_inner()).clone()
+}
+
+fn set_embed_slot(slot: &RwLock<Option<PathBuf>>, path: PathBuf) {
+    *slot.write().unwrap_or_else(|err| err.into_inner()) = Some(path);
+}
+
+fn clear_embed_slot(slot: &RwLock<Option<PathBuf>>) {
+    *slot.write().unwrap_or_else(|err| err.into_inner()) = None;
+}
+
+static EMBED_DATA_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
+static EMBED_AGENT_ROOTFS: RwLock<Option<PathBuf>> = RwLock::new(None);
+static EMBED_LIB_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+/// In-process data dir. Checked before `SMOLVM_DATA_DIR` so an embedder does not
+/// have to call `setenv` after other threads are running.
+pub fn set_data_dir(path: impl Into<PathBuf>) {
+    set_embed_slot(&EMBED_DATA_DIR, path.into());
+}
+
+/// Embedder override, else `SMOLVM_DATA_DIR`.
+pub fn data_dir() -> Option<PathBuf> {
+    embed_slot(&EMBED_DATA_DIR).or_else(|| env_path("SMOLVM_DATA_DIR"))
+}
+
+/// In-process agent rootfs directory. Checked before `SMOLVM_AGENT_ROOTFS`.
+pub fn set_agent_rootfs(path: impl Into<PathBuf>) {
+    set_embed_slot(&EMBED_AGENT_ROOTFS, path.into());
+}
+
+/// Embedder override, else `SMOLVM_AGENT_ROOTFS`.
+pub fn agent_rootfs() -> Option<PathBuf> {
+    embed_slot(&EMBED_AGENT_ROOTFS).or_else(|| env_path("SMOLVM_AGENT_ROOTFS"))
+}
+
+/// In-process libkrun directory. Checked before the bundle and `SMOLVM_LIB_DIR`.
+pub fn set_lib_dir(path: impl Into<PathBuf>) {
+    set_embed_slot(&EMBED_LIB_DIR, path.into());
+}
+
+/// Drop in-process path overrides. Tests use this so one case does not leak
+/// into the next. Runtime callers keep the values for the process lifetime.
+pub fn clear_embed_paths() {
+    clear_embed_slot(&EMBED_DATA_DIR);
+    clear_embed_slot(&EMBED_AGENT_ROOTFS);
+    clear_embed_slot(&EMBED_LIB_DIR);
+}
 
 /// Record the embedder's bundle for this process. The first call wins; a later call with a
 /// different bundle returns it as the error so the caller can report the conflict.
@@ -69,8 +127,8 @@ pub fn boot_binary() -> Option<PathBuf> {
 
 /// Where libkrun and libkrunfw live: the embedder's directory, else `SMOLVM_LIB_DIR`.
 pub fn lib_dir() -> Option<PathBuf> {
-    bundle()
-        .and_then(|b| b.lib_dir.clone())
+    embed_slot(&EMBED_LIB_DIR)
+        .or_else(|| bundle().and_then(|b| b.lib_dir.clone()))
         .or_else(|| env_path(crate::data::consts::ENV_SMOLVM_LIB_DIR))
 }
 
@@ -102,5 +160,25 @@ mod tests {
             ..Default::default()
         };
         assert!(set_bundle(other.clone()).is_err() || bundle() == Some(&other));
+    }
+
+    /// The slots are process-global and other tests resolve paths through them
+    /// (`default_path`, `vm_cache_root`) on their own threads, so this test
+    /// only reads: with no slot set, every lookup falls back to the environment
+    /// and never to a stale value. The `set_*` → lookup wiring is covered by
+    /// `agent::manager::tests::vm_cache_root_follows_the_embedder_data_dir`.
+    #[test]
+    fn unset_slots_fall_back_to_the_environment() {
+        assert_eq!(
+            data_dir(),
+            env_path("SMOLVM_DATA_DIR"),
+            "a slot must not be left set by an earlier test"
+        );
+        assert_eq!(
+            agent_rootfs(),
+            env_path("SMOLVM_AGENT_ROOTFS"),
+            "a slot must not be left set by an earlier test"
+        );
+        assert_eq!(lib_dir().is_none() || bundle().is_some(), true);
     }
 }

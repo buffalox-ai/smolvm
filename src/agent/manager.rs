@@ -2161,8 +2161,21 @@ fn read_sample_file(path: &Path) -> Option<String> {
     String::from_utf8(crate::nofollow::read_file(path, MAX_SAMPLE_FILE_BYTES).ok()?).ok()
 }
 
-/// Cache root: `<cache_dir>/smolvm/vms/`.
+/// Cache root for per-VM overlay dirs: `<cache_dir>/smolvm/vms/`.
+///
+/// An embedder's in-process data dir (or `SMOLVM_DATA_DIR`) relocates this to
+/// `<data_dir>/vms` so embedders do not rewrite `HOME` to move
+/// `dirs::cache_dir()` on macOS.
 pub fn vm_cache_root() -> PathBuf {
+    vm_cache_root_in(crate::embedded::bundle::data_dir().as_deref())
+}
+
+/// [`vm_cache_root`] with the embedder's data dir passed in, so the two
+/// branches can be tested without touching the process-global slot.
+fn vm_cache_root_in(data_dir: Option<&Path>) -> PathBuf {
+    if let Some(root) = data_dir {
+        return root.join("vms");
+    }
     smolvm_paths::cache_dir()
         .or_else(smolvm_paths::data_local_dir)
         .unwrap_or_else(|| PathBuf::from("/tmp"))
@@ -2906,8 +2919,14 @@ impl AgentManager {
     /// platform data directory (`~/.local/share/smolvm/agent-rootfs` on Linux,
     /// `~/Library/Application Support/smolvm/agent-rootfs` on macOS).
     pub fn default_rootfs_path() -> Result<PathBuf> {
-        if let Ok(path) = std::env::var("SMOLVM_AGENT_ROOTFS") {
-            return Ok(PathBuf::from(path));
+        if let Some(path) = crate::embedded::bundle::agent_rootfs() {
+            return Ok(path);
+        }
+        if let Some(root) = crate::embedded::bundle::data_dir() {
+            let relocated = root.join(".local/share/smolvm/agent-rootfs");
+            if relocated.is_dir() {
+                return Ok(relocated);
+            }
         }
 
         // SDKs bundle the rootfs as a tarball (they can't ship a dir tree with
@@ -5194,6 +5213,9 @@ impl AgentManager {
                 cmd.env(crate::data::consts::ENV_SMOLVM_LIB_DIR, &dir);
                 search.push(dir);
             }
+            if let Some(dir) = crate::embedded::bundle::data_dir() {
+                cmd.env("SMOLVM_DATA_DIR", &dir);
+            }
             if let Some(parent) = boot_exe.parent() {
                 search.push(parent.to_path_buf());
                 search.push(parent.join("lib"));
@@ -6783,6 +6805,22 @@ pub(crate) fn vm_boot_executable() -> std::io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    /// An embedder's data dir is the one root every machine directory hangs
+    /// off; without it the platform cache layout is kept.
+    #[test]
+    fn vm_cache_root_follows_the_embedder_data_dir() {
+        assert_eq!(
+            super::vm_cache_root_in(Some(Path::new("/embed/data"))),
+            PathBuf::from("/embed/data/vms")
+        );
+        let platform = super::vm_cache_root_in(None);
+        assert!(
+            platform.ends_with("smolvm/vms"),
+            "without a data dir the cache root keeps its platform layout: {platform:?}"
+        );
+        assert_ne!(platform, PathBuf::from("/embed/data/vms"));
+    }
+
     /// A live replace keeps the ports this run picked itself, without
     /// publishing one twice when the configured set already names its host port.
     #[test]

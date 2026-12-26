@@ -448,6 +448,14 @@ impl SmolvmDb {
 
     /// Get the default database path.
     pub fn default_path() -> Result<PathBuf> {
+        // BuffaloX patch: an embedder that redirects the data directory gets a
+        // single database under `<data_dir>/server/smolvm.db`. This is the same
+        // file the embedder opens with `open_at`, so every `open()` inside the
+        // agent manager resolves to one database identity (startup admission
+        // compares canonical paths and rejects a second database).
+        if let Some(root) = crate::embedded::bundle::data_dir() {
+            return Ok(root.join("server").join("smolvm.db"));
+        }
         let data_dir = smolvm_paths::data_local_dir().ok_or_else(|| {
             Error::database_unavailable("could not determine local data directory")
         })?;

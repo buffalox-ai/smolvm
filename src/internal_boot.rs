@@ -644,7 +644,7 @@ fn run_inner(config_path: PathBuf, token: Option<String>) -> crate::Result<()> {
         if let Some(lib_dir) = crate::agent::find_lib_dir() {
             read_exec.push(lib_dir);
         }
-        if let Some(libdir) = std::env::var_os("SMOLVM_LIB_DIR") {
+        if let Some(libdir) = crate::embedded::bundle::lib_dir() {
             read_exec.push(std::path::PathBuf::from(libdir));
         }
         // A fresh VM's storage/overlay disk may be a qcow2 copy-on-write overlay
